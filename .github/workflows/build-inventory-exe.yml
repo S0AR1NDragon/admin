@@ -1,0 +1,97 @@
+name: Собрать Inventory.exe
+
+# Сборка exe прямо на GitHub — свой Windows не нужен.
+# Actions → «Собрать Inventory.exe» → Run workflow → вставить адрес приёмника.
+# Через 2–3 минуты готовый Inventory.exe лежит внизу страницы запуска (Artifacts).
+
+on:
+  workflow_dispatch:
+    inputs:
+      endpoint:
+        description: 'Адрес приёмника: ссылка на Google Форму (предзаполненная) или URL веб-приложения Apps Script (/exec)'
+        required: true
+        type: string
+      secret:
+        description: 'Код доступа. Для Google Формы можно оставить пустым'
+        required: false
+        default: ''
+        type: string
+      hide_console:
+        description: 'Собрать без чёрного консольного окна'
+        required: false
+        default: true
+        type: boolean
+      test_receiver:
+        description: 'Проверить приёмник тестовой отправкой (в журнале будет вердикт)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows build
+    runs-on: windows-latest
+
+    steps:
+      - name: Забрать репозиторий
+        uses: actions/checkout@v4
+
+      - name: Проверить адрес приёмника
+        shell: powershell
+        env:
+          INV_ENDPOINT: ${{ inputs.endpoint }}
+        run: |
+          $e = $env:INV_ENDPOINT
+          if (-not $e) { throw 'Адрес приёмника пустой.' }
+          Write-Host "Приёмник: $e"
+          if ($e -match 'docs\.google\.com/spreadsheets') {
+            throw 'Это ссылка на таблицу. Нужна либо ссылка на Google Форму (с entry.<цифры>), либо URL веб-приложения Apps Script (/exec).'
+          }
+
+      - name: Собрать Inventory.exe
+        shell: powershell
+        env:
+          INV_ENDPOINT: ${{ inputs.endpoint }}
+          INV_SECRET: ${{ inputs.secret }}
+          INV_HIDECONSOLE: ${{ inputs.hide_console }}
+        run: |
+          $p = @{ Endpoint = $env:INV_ENDPOINT }
+          if ($env:INV_SECRET)     { $p.Secret = $env:INV_SECRET }
+          if ($env:INV_HIDECONSOLE -eq 'true') { $p.HideConsole = $true }
+          & .\inventory\Build-Exe.ps1 @p
+          if (-not (Test-Path .\inventory\dist\Inventory.exe)) {
+            throw 'Build-Exe.ps1 завершился, но Inventory.exe не появился.'
+          }
+          $f = Get-Item .\inventory\dist\Inventory.exe
+          Write-Host ("Готово: {0}, {1:N0} КБ" -f $f.FullName, ($f.Length / 1KB))
+
+      - name: Проверить приёмник тестовой записью
+        if: ${{ inputs.test_receiver }}
+        continue-on-error: true
+        shell: powershell
+        env:
+          INV_ENDPOINT: ${{ inputs.endpoint }}
+          INV_SECRET: ${{ inputs.secret }}
+        run: |
+          $p = @{ Endpoint = $env:INV_ENDPOINT }
+          if ($env:INV_SECRET) { $p.Secret = $env:INV_SECRET }
+          & .\inventory\Test-Receiver.ps1 @p
+
+      - name: Отдать Inventory.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: Inventory-exe
+          path: inventory/dist/Inventory.exe
+          if-no-files-found: error
+
+      - name: Итог
+        if: always()
+        shell: powershell
+        run: |
+          Write-Host '## Готово' >> $env:GITHUB_STEP_SUMMARY
+          Write-Host '' >> $env:GITHUB_STEP_SUMMARY
+          Write-Host 'Скачайте **Inventory-exe** в блоке Artifacts ниже на этой странице.' >> $env:GITHUB_STEP_SUMMARY
+          Write-Host 'Внутри — один файл `Inventory.exe`, раздавайте его сотрудникам.' >> $env:GITHUB_STEP_SUMMARY
