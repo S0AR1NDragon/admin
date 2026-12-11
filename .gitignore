@@ -1,0 +1,8 @@
+# Собранные exe и промежуточные файлы сборки
+inventory/dist/
+dist/
+*.exe
+
+# Временные файлы сбора
+inventory_*.csv
+inventory_*.json
