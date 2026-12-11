@@ -1,0 +1,82 @@
+/**
+ * Самопроверка приёмника Code.gs без Google Apps Script.
+ * Запуск:  node apps-script/selftest.js
+ *
+ * Подменяет SpreadsheetApp/ContentService заглушками и проверяет:
+ *  - отказ при неверном пароле;
+ *  - создание шапки на 30 колонок;
+ *  - порядок колонок: META(6) + 23 поля + JSON;
+ *  - перезапись строки того же ПК вместо дубля.
+ */
+const fs = require('fs');
+const path = require('path');
+
+const codePath = path.join(__dirname, 'Code.gs');
+const src = fs.readFileSync(codePath, 'utf8');
+
+let store = { rows: [] };
+const sheet = {
+  getLastRow: () => store.rows.length,
+  getRange: (r, c, nr) => ({
+    getValues: () => {
+      const out = [];
+      for (let i = 0; i < nr; i++) out.push([(store.rows[r - 1 + i] || [])[c - 1]]);
+      return out;
+    },
+    setValues: (vals) => vals.forEach((v, i) => { store.rows[r - 1 + i] = v; }),
+    setFontWeight() { return this; }
+  }),
+  appendRow: (vals) => { store.rows.push(vals); },
+  setFrozenRows: () => {},
+  setColumnWidth: () => {}
+};
+
+global.SpreadsheetApp = {
+  getActiveSpreadsheet: () => ({ getSheetByName: () => sheet, insertSheet: () => sheet })
+};
+global.ContentService = {
+  createTextOutput: (s) => ({ _s: s, setMimeType() { return this; } }),
+  MimeType: { JSON: 'json' }
+};
+
+eval(src);
+
+const post = (payload) =>
+  JSON.parse(doPost({ postData: { contents: JSON.stringify(payload) } })._s);
+
+function assert(cond, message) {
+  if (!cond) {
+    console.error('FAIL:', message);
+    process.exit(1);
+  }
+  console.log('ok  :', message);
+}
+
+const row = {};
+FIELDS.forEach((f, i) => { row[f] = 'v' + i; });
+row['ФИО Сотрудника'] = 'Балак Полина Сергеевна';
+row['Имя устройства'] = 'DESKTOP-BEQJOF8';
+row['IP Адрес'] = '192.168.102.44';
+row['Серийный номер'] = 'T5N0CV03B175199';
+
+const secret = SECRET;
+
+assert(post({ secret: 'wrong', row, hostname: 'X' }).ok === false, 'неверный пароль отклонён');
+
+assert(post({ secret, employee: 'Балак', hostname: 'DESKTOP-BEQJOF8', row, details: {} }).ok === true, 'первый POST принят');
+assert(store.rows.length === 2, 'появились шапка и строка данных');
+assert(store.rows[0].length === META.length + FIELDS.length + 1, 'шапка: META + 23 поля + JSON');
+assert(store.rows[1][META.length] === 'Балак Полина Сергеевна', 'ФИО попало в первую колонку полей');
+assert(store.rows[1][META.length + 6] === 'T5N0CV03B175199', 'серийный номер в правильной колонке');
+
+row['IP Адрес'] = '192.168.102.99';
+assert(post({ secret, employee: 'Балак', hostname: 'DESKTOP-BEQJOF8', row, details: {} }).ok === true, 'повторный POST принят');
+assert(store.rows.length === 2, 'дубль не создан — строка перезаписана');
+assert(store.rows[1][META.length + 7] === '192.168.102.99', 'обновлённое значение записалось');
+
+const row2 = Object.assign({}, row);
+row2['Имя устройства'] = 'DESKTOP-4IL0N8N';
+assert(post({ secret, employee: 'Белолюбский', hostname: 'DESKTOP-4IL0N8N', row: row2, details: {} }).ok === true, 'POST с другого ПК принят');
+assert(store.rows.length === 3, 'для другого ПК добавлена новая строка');
+
+console.log('\nВсе проверки пройдены.');
