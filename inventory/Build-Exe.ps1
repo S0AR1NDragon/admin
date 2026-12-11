@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Собирает Inventory.exe для раздачи сотрудникам.
 
@@ -36,8 +36,20 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$Endpoint = $Endpoint.Trim().Trim("'").Trim('"')
+
+if ($Endpoint -match 'docs\.google\.com/spreadsheets') {
+    throw ('Это ссылка на саму Google-таблицу, а нужен адрес веб-приложения Apps Script.' + [Environment]::NewLine +
+           'Откройте таблицу - Расширения - Apps Script - Развернуть - Развернуть (Управление развёртываниями),' + [Environment]::NewLine +
+           'скопируйте "URL веб-приложения". Он длинный, начинается с https://script.google.com/macros/s/ и заканчивается на /exec.')
+}
+
 if ($Endpoint -notmatch '^https://') {
     throw 'Endpoint должен начинаться с https:// — иначе данные уйдут открытым текстом.'
+}
+
+if ($Endpoint -notmatch '/exec$') {
+    Write-Host 'Внимание: адрес не заканчивается на /exec. Проверьте, что это URL веб-приложения, а не редактора скрипта.' -ForegroundColor Yellow
 }
 
 $source = Join-Path $PSScriptRoot 'Collect-Inventory.ps1'
