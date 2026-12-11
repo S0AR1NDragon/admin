@@ -3,7 +3,7 @@
 // Replace CHANGE_ME with your own access code (not a Google password).
 var SECRET = 'CHANGE_ME';
 var SHEET = '\u041E\u0442\u0432\u0435\u0442\u044B';
-var META = ['\u041F\u043E\u043B\u0443\u0447\u0435\u043D\u043E', '\u0421\u043E\u0442\u0440\u0443\u0434\u043D\u0438\u043A', '\u0425\u043E\u0441\u0442'];
+var META = ['\u041F\u043E\u043B\u0443\u0447\u0435\u043D\u043E', '\u0421\u043E\u0442\u0440\u0443\u0434\u043D\u0438\u043A', '\u0425\u043E\u0441\u0442', '\u0421\u0442\u0430\u0442\u0443\u0441', '\u041E\u0448\u0438\u0431\u043A\u0430'];
 
 function doPost(e) {
   if (!e || !e.postData || !e.postData.contents) {
@@ -17,6 +17,9 @@ function doPost(e) {
   var host = String(b.hostname || '');
   var now = new Date();
   var who = String(b.employee || '');
+  var st = String(b.status || 'ok');
+  var err = String(b.error || '');
+  var head = [now, who, host, st, err];
   var sh = sheet_();
 
   if (sh.getLastRow() === 0) {
@@ -28,13 +31,13 @@ function doPost(e) {
     var col = sh.getRange(2, 3, sh.getLastRow() - 1, 1).getValues();
     for (var i = 0; i < col.length; i++) {
       if (String(col[i][0]).toLowerCase() === host.toLowerCase()) {
-        sh.getRange(i + 2, 1, 1, 3 + vals.length).setValues([[now, who, host].concat(vals)]);
+        sh.getRange(i + 2, 1, 1, 5 + vals.length).setValues([head.concat(vals)]);
         return out_({ ok: true, updated: true });
       }
     }
   }
 
-  sh.appendRow([now, who, host].concat(vals));
+  sh.appendRow(head.concat(vals));
   return out_({ ok: true });
 }
 

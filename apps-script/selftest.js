@@ -82,6 +82,14 @@ row2['Имя устройства'] = 'DESKTOP-4IL0N8N';
 assert(post({ secret, employee: 'Белолюбский', hostname: 'DESKTOP-4IL0N8N', row: row2, details: {} }).ok === true, 'POST с другого ПК принят');
 assert(store.rows.length === 3, 'для другого ПК добавлена новая строка');
 
+// ошибочный отчёт: статус и текст ошибки попадают в свои колонки
+const errRow = {};
+errRow['Имя устройства'] = 'DESKTOP-ERR1';
+post({ secret, employee: 'Сбойный', hostname: 'DESKTOP-ERR1', status: 'error', error: 'шаг "сбор данных": тестовая ошибка', row: errRow, details: {} });
+const last = store.rows[store.rows.length - 1];
+assert(last[META.length - 2] === 'error', 'статус error записан в колонку «Статус»');
+assert(String(last[META.length - 1]).indexOf('тестовая ошибка') > -1, 'текст ошибки записан в колонку «Ошибка»');
+
 // ручной запуск из редактора (без аргумента e) не должен падать
 let manual;
 try { manual = JSON.parse(doPost()._s); } catch (err) { console.error('FAIL: doPost падает при ручном запуске:', err.message); process.exit(1); }

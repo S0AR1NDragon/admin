@@ -28,7 +28,7 @@ var FIELDS = [
   'Модель монитора', 'Серийный номер монитора'
 ];
 
-var META = ['Получено', 'Введённое имя', 'Хост', 'BIOS SN', 'Плата SN', 'Версия'];
+var META = ['Получено', 'Введённое имя', 'Хост', 'BIOS SN', 'Плата SN', 'Версия', 'Статус', 'Ошибка'];
 
 var HOST_COLUMN = 3; // «Хост» — третья колонка (для поиска дублей)
 
@@ -66,7 +66,9 @@ function doPost(e) {
       body.hostname || '',
       details.BiosSerial || '',
       details.BoardSerial || '',
-      VERSION
+      VERSION,
+      body.status || 'ok',
+      body.error || ''
     ];
 
     var all = meta.concat(values).concat([JSON.stringify(body)]);

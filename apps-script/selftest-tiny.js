@@ -38,10 +38,10 @@ assert(post({ secret: 'wrong', hostname: 'X', values }).ok === false, 'неве�
 let r = post({ secret, employee: 'Балак', hostname: 'DESKTOP-BEQJOF8', row, values, details: {} });
 assert(r.ok === true, 'первый POST принят');
 assert(store.rows.length === 2, 'шапка + строка');
-assert(store.rows[0].length === 3 + 23, 'шапка: 3 служебные + 23 поля = ' + store.rows[0].length);
+assert(store.rows[0].length === 5 + 23, 'шапка: 5 служебных + 23 поля = ' + store.rows[0].length);
 assert(store.frozen === true, 'шапка закреплена');
 assert(store.rows[1][2] === 'DESKTOP-BEQJOF8', 'хост в третьей колонке');
-assert(store.rows[1][3] === 'v0' && store.rows[1][25] === 'v22', 'значения в правильном порядке');
+assert(store.rows[1][5] === 'v0' && store.rows[1][27] === 'v22', 'значения в правильном порядке');
 
 r = post({ secret, employee: 'Балак', hostname: 'desktop-beqjof8', row, values });
 assert(r.ok === true && r.updated === true, 'повторный POST с того же хоста (в другом регистре)');
@@ -53,9 +53,14 @@ assert(r.ok === true && store.rows.length === 3, 'новый ПК добавле
 // старый отправитель без values — порядок берётся из ключей row
 r = post({ secret, employee: 'Старый', hostname: 'OLD-PC', row });
 assert(r.ok === true && store.rows.length === 4, 'отправитель без values тоже принят');
-assert(store.rows[3][3] === 'v0', 'порядок из ключей JSON сохранён');
+assert(store.rows[3][5] === 'v0', 'порядок из ключей JSON сохранён');
 
 assert(JSON.parse(doGet()._s).ok === true, 'doGet отвечает ok');
+// ошибочный отчёт
+post({ secret, employee: 'Сбойный', hostname: 'DESKTOP-ERR1', status: 'error', error: 'тестовая ошибка', row: {}, values: [] });
+const errRow = store.rows[store.rows.length - 1];
+assert(errRow[3] === 'error' && String(errRow[4]).indexOf('тестовая ошибка') > -1, 'статус и ошибка в отчёте (колонки 4 и 5)');
+
 // ручной запуск из редактора (без аргумента e) не должен падать
 let manual;
 try { manual = JSON.parse(doPost()._s); } catch (err) { console.error('FAIL: doPost падает при ручном запуске:', err.message); process.exit(1); }
