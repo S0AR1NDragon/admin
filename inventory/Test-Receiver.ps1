@@ -78,8 +78,49 @@ $utf8 = [System.Text.Encoding]::UTF8.GetBytes($json)
 $answer = $null
 $status = 'unknown'
 $errorText = ''
+$isForm = ($Endpoint -match 'docs\.google\.com/forms')
 
 Write-Host 'Отправляю тестовую запись...' -ForegroundColor Cyan
+
+if ($isForm) {
+    # --- Google Форма ---
+    $entry = $null
+    if ($Endpoint -match 'entry\.(\d+)') { $entry = $Matches[1] }
+    $formId = $null
+    if ($Endpoint -match '/forms/d/e/([A-Za-z0-9_\-]+)') { $formId = $Matches[1] }
+    elseif ($Endpoint -match '/forms/d/([A-Za-z0-9_\-]+)') { $formId = $Matches[1] }
+
+    if (-not $entry -or -not $formId) {
+        Write-Host 'В ссылке на форму нет entry.<цифры> — нужна ПРЕДЗАПОЛНЕННАЯ ссылка.' -ForegroundColor Red
+        Write-Host 'Форма: три точки - Получить предзаполненную ссылку - вписать текст - Получить ссылку - Копировать.' -ForegroundColor Yellow
+        exit 2
+    }
+
+    $action = ('https://docs.google.com/forms/d/e/{0}/formResponse' -f $formId)
+    $body = 'entry.{0}={1}' -f $entry, [System.Uri]::EscapeDataString($json)
+    try {
+        $resp = Invoke-WebRequest -Uri $action -Method Post -Body $body `
+                    -ContentType 'application/x-www-form-urlencoded' `
+                    -TimeoutSec 30 -UseBasicParsing -MaximumRedirection 5
+        $status = 'answered'
+        $answer = ('HTTP {0} (форма приняла ответ)' -f [int]$resp.StatusCode)
+    }
+    catch {
+        $webResp = $_.Exception.Response
+        if ($webResp) {
+            try {
+                $status = 'answered'
+                $answer = ('HTTP {0}' -f [int]$webResp.StatusCode)
+            }
+            catch { $status = 'neterror'; $answer = $_.Exception.Message }
+        }
+        else {
+            $status = 'neterror'
+            $answer = $_.Exception.Message
+        }
+    }
+}
+else {
 try {
     $resp = Invoke-RestMethod -Uri $Endpoint -Method Post -Body $utf8 -ContentType 'application/json; charset=utf-8' -TimeoutSec 30 -ErrorAction Stop
     $answer = ($resp | ConvertTo-Json -Compress -Depth 5)
@@ -116,6 +157,7 @@ catch {
         }
     }
 }
+}
 
 Write-Host ''
 Write-Host '--- ответ приёмника ---' -ForegroundColor DarkGray
@@ -124,7 +166,16 @@ Write-Host ''
 
 $verdict = ''
 
-if ($answer -and $answer -match '"ok"\s*:\s*true') {
+if ($isForm -and $answer -match '^HTTP 2') {
+    $verdict = 'УСПЕХ. Форма приняла ответ: откройте вкладку «Ответы» формы (или связанную таблицу) — там должна появиться строка с длинным текстом JSON.'
+}
+elseif ($isForm -and $status -eq 'neterror') {
+    $verdict = 'СЕТЬ. Компьютер не достучался до docs.google.com — прокси, файрвол или нет интернета.'
+}
+elseif ($isForm -and $answer -match 'HTTP 40[34]') {
+    $verdict = 'ССЫЛКА НЕВЕРНАЯ. Скопируйте предзаполненную ссылку заново (в ней должны быть /forms/d/e/<длинный id>/viewform и entry.<цифры>).'
+}
+elseif ($answer -and $answer -match '"ok"\s*:\s*true') {
     $verdict = 'УСПЕХ. Тестовая запись принята: в таблице появился лист «Ответы» (или строка имени TEST-RECEIVER). Если строка не появилась — скрипт развёрнут не в той таблице: открывайте Apps Script через Расширения из нужной таблицы.'
 }
 elseif ($answer -and $answer -match 'bad\s+secret') {

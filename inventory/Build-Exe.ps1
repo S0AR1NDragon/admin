@@ -48,7 +48,13 @@ if ($Endpoint -notmatch '^https://') {
     throw 'Endpoint должен начинаться с https:// — иначе данные уйдут открытым текстом.'
 }
 
-if ($Endpoint -notmatch '/exec$') {
+if ($Endpoint -match 'docs\.google\.com/forms') {
+    if ($Endpoint -notmatch 'entry\.\d+') {
+        throw ('Ссылка на Google Форму должна быть предзаполненной: в ней есть entry.<цифры>.' + [Environment]::NewLine +
+               'В форме: три точки (справа сверху) - Получить предзаполненную ссылку - вписать любой текст - Получить ссылку - Копировать.')
+    }
+}
+elseif ($Endpoint -notmatch '/exec$') {
     Write-Host 'Внимание: адрес не заканчивается на /exec. Проверьте, что это URL веб-приложения, а не редактора скрипта.' -ForegroundColor Yellow
 }
 
