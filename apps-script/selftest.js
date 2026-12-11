@@ -11,8 +11,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const codePath = path.join(__dirname, 'Code.gs');
+// Путь к проверяемому файлу: по умолчанию Code.gs, можно передать аргументом
+// (например: node apps-script/selftest.js apps-script/Code-min.gs)
+const codePath = process.argv[2] || path.join(__dirname, 'Code.gs');
 const src = fs.readFileSync(codePath, 'utf8');
+console.log('Файл:', codePath, '\n');
 
 let store = { rows: [] };
 const sheet = {
