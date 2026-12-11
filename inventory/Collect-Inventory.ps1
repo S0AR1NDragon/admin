@@ -40,7 +40,7 @@ param(
     [string]$Employee = '',
     [string]$Endpoint = '',
     [string]$Secret = '',
-    [string]$OutDir = $PSScriptRoot,
+    [string]$OutDir = '',
     [switch]$NoSend,
     [switch]$NoGui,
     [switch]$Clipboard,
@@ -59,10 +59,85 @@ if ([string]::IsNullOrWhiteSpace($Secret))   { $Secret   = $DefaultSecret }
 
 $ErrorActionPreference = 'Continue'
 
+function Report-Failure {
+    # Сотруднику ничего не показываем: ошибка уходит в отчёт (статус + текст)
+    # и в журнал, чтобы администратор видел, что именно не получилось.
+    param([string]$Message, [string]$Where = '')
+
+    $errText = [string]$Message
+    if ($Where) { $errText = $errText + ' | ' + $Where }
+    $errText = ($errText -replace '\s+', ' ').Trim()
+    if ($errText.Length -gt 900) { $errText = $errText.Substring(0, 900) }
+
+    $full = ('шаг "{0}": {1}' -f $script:Stage, $errText)
+    try { Write-Log ('ОШИБКА. ' + $full) } catch { }
+
+    if ([string]::IsNullOrWhiteSpace($Endpoint)) { return }
+    if (-not (Get-Command Send-InventoryPayload -ErrorAction SilentlyContinue)) { return }
+
+    $payload = [ordered]@{
+        secret      = $Secret
+        employee    = [string]$script:EmployeeName
+        hostname    = [string]$script:DeviceName
+        collectedAt = (Get-Date).ToString('s')
+        status      = 'error'
+        error       = $full
+        row         = $null
+        values      = @()
+        details     = [ordered]@{ Stage = $script:Stage }
+    }
+    $json = $payload | ConvertTo-Json -Depth 6
+
+    if (Send-InventoryPayload -Uri $Endpoint -Json $json) { return }
+
+    $queueDir = $null
+    if (Get-Command Get-PendingDir -ErrorAction SilentlyContinue) { $queueDir = Get-PendingDir }
+    if (-not $queueDir) { return }
+    try {
+        $name = ('error_{0}_{1}.json' -f $script:DeviceName, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $utf8Bom = New-Object System.Text.UTF8Encoding($true)
+        [System.IO.File]::WriteAllText((Join-Path $queueDir $name), $json, $utf8Bom)
+    }
+    catch { }
+}
+
+# Любая непойманная ошибка не должна показываться сотруднику диалогом.
+trap {
+    try {
+        $msg = [string]$_.Exception.Message
+        $where = ''
+        try {
+            $line = $_.InvocationInfo.ScriptLineNumber
+            if ($line) { $where = 'строка ' + $line }
+        }
+        catch { }
+        if (Get-Command Report-Failure -ErrorAction SilentlyContinue) {
+            Report-Failure -Message $msg -Where $where
+        }
+        else {
+            try { Write-Log ('ОШИБКА. ' + $msg) } catch { }
+        }
+    }
+    catch { }
+    exit 0
+}
+
 # --- режим «раздача»: сотруднику не показываем ничего лишнего ---
 # В локальном режиме (-NoSend) всё печатается в консоль как раньше.
 $script:Quiet = $true
 if ($NoSend) { $script:Quiet = $false }
+
+# Куда писать локальные файлы. В exe $PSScriptRoot пустой — нужен запасной путь.
+if ([string]::IsNullOrWhiteSpace($OutDir)) {
+    if ($PSScriptRoot) { $OutDir = $PSScriptRoot }
+    elseif ($env:LOCALAPPDATA) { $OutDir = Join-Path $env:LOCALAPPDATA 'Inventory' }
+    else { $OutDir = $env:TEMP }
+}
+
+# Стадия работы — попадает в отчёт, если что-то сломается.
+$script:Stage = 'запуск'
+$script:EmployeeName = ''
+$script:DeviceName = [string]$env:COMPUTERNAME
 
 function Write-Info {
     param(
@@ -614,6 +689,7 @@ function Clear-CellText {
 # ================================ сбор данных ================================
 
 Write-Info ''
+$script:Stage = 'сбор данных'
 Write-Info 'Сбор сведений о компьютере...' -ForegroundColor Cyan
 
 $cs       = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
@@ -740,6 +816,7 @@ elseif (-not $NoGui -and [Environment]::UserInteractive) {
 else {
     $employeeName = Read-EmployeeNameConsole -Default $autoName
 }
+$script:EmployeeName = [string]$employeeName
 
 # ================================ формирование строки ================================
 
@@ -784,21 +861,31 @@ Write-Info ''
 Write-Info ('Источник серийного номера: BIOS = "{0}", плата = "{1}"' -f $biosSerial, $boardSerial) -ForegroundColor DarkGray
 
 # --- файлы ---
-if (-not (Test-Path -LiteralPath $OutDir)) {
-    try { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null } catch { $OutDir = $PSScriptRoot }
+$script:Stage = 'сохранение файлов'
+if (-not [string]::IsNullOrWhiteSpace($OutDir)) {
+    if (-not (Test-Path -LiteralPath $OutDir)) {
+        try { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null } catch { $OutDir = '' }
+    }
 }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $baseName = 'inventory_{0}_{1}' -f $deviceName, $stamp
-$csvPath  = Join-Path $OutDir ($baseName + '.csv')
-$jsonPath = Join-Path $OutDir ($baseName + '.json')
-
-try {
-    $csvLine = $rowObject | ConvertTo-Csv -Delimiter ';' -NoTypeInformation
-    $csvLine | Set-Content -LiteralPath $csvPath -Encoding UTF8
-    Write-Info ('CSV сохранён:  {0}' -f $csvPath) -ForegroundColor Green
+$csvPath  = ''
+$jsonPath = ''
+if (-not [string]::IsNullOrWhiteSpace($OutDir)) {
+    $csvPath  = Join-Path $OutDir ($baseName + '.csv')
+    $jsonPath = Join-Path $OutDir ($baseName + '.json')
 }
-catch {
-    Write-Info ('Не удалось сохранить CSV: {0}' -f $_.Exception.Message) -ForegroundColor Red
+
+if ($csvPath) {
+    try {
+        $csvLine = $rowObject | ConvertTo-Csv -Delimiter ';' -NoTypeInformation
+        $csvLine | Set-Content -LiteralPath $csvPath -Encoding UTF8
+        Write-Info ('CSV сохранён:  {0}' -f $csvPath) -ForegroundColor Green
+    }
+    catch {
+        Write-Info ('Не удалось сохранить CSV: {0}' -f $_.Exception.Message) -ForegroundColor Red
+        try { Write-Log ('Не удалось сохранить CSV: ' + $_.Exception.Message) } catch { }
+    }
 }
 
 $details = [ordered]@{
@@ -825,12 +912,15 @@ $details = [ordered]@{
     GpuAdapterRAM    = $(if ($primaryGpu) { [string]$primaryGpu.AdapterRAM } else { '' })
     Row              = $rowObject
 }
-try {
-    $details | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
-    Write-Info ('JSON сохранён: {0}' -f $jsonPath) -ForegroundColor Green
-}
-catch {
-    Write-Info ('Не удалось сохранить JSON: {0}' -f $_.Exception.Message) -ForegroundColor Red
+if ($jsonPath) {
+    try {
+        $details | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
+        Write-Info ('JSON сохранён: {0}' -f $jsonPath) -ForegroundColor Green
+    }
+    catch {
+        Write-Info ('Не удалось сохранить JSON: {0}' -f $_.Exception.Message) -ForegroundColor Red
+        try { Write-Log ('Не удалось сохранить JSON: ' + $_.Exception.Message) } catch { }
+    }
 }
 
 # --- отправка данных ---
@@ -850,11 +940,16 @@ if (-not $NoSend) {
         $valuesList = @()
         foreach ($key in $row.Keys) { $valuesList += [string]$row[$key] }
 
+        $script:Stage = 'отправка'
+        $script:EmployeeName = [string]$employeeName
+
         $payload = [ordered]@{
             secret      = $Secret
             employee    = $employeeName
             hostname    = $deviceName
             collectedAt = (Get-Date).ToString('s')
+            status      = 'ok'
+            error       = ''
             row         = $rowObject
             values      = $valuesList
             details     = $details
@@ -863,6 +958,7 @@ if (-not $NoSend) {
 
         if (Send-InventoryPayload -Uri $Endpoint -Json $jsonPayload) {
             $sendStatus = 'sent'
+            try { Write-Log ('отправлено: ' + [string]$deviceName) } catch { }
             Write-Info 'Данные отправлены администратору.' -ForegroundColor Green
         }
         else {
