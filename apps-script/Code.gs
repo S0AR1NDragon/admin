@@ -34,8 +34,15 @@ var HOST_COLUMN = 3; // «Хост» — третья колонка (для п�
 
 function doPost(e) {
   try {
+    // Запуск вручную из редактора (кнопка ▶) приходит без аргумента e —
+    // это не ошибка, а неправильный способ проверки: нужен POST.
     if (!e || !e.postData || !e.postData.contents) {
-      return respond_({ ok: false, error: 'empty request' });
+      return respond_({
+        ok: true,
+        service: 'inventory',
+        version: VERSION,
+        hint: 'doPost ждёт POST с JSON от программы. Вручную из редактора запускать не нужно: откройте URL веб-приложения в браузере.'
+      });
     }
 
     var body = JSON.parse(e.postData.contents);

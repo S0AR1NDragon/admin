@@ -82,4 +82,9 @@ row2['Имя устройства'] = 'DESKTOP-4IL0N8N';
 assert(post({ secret, employee: 'Белолюбский', hostname: 'DESKTOP-4IL0N8N', row: row2, details: {} }).ok === true, 'POST с другого ПК принят');
 assert(store.rows.length === 3, 'для другого ПК добавлена новая строка');
 
+// ручной запуск из редактора (без аргумента e) не должен падать
+let manual;
+try { manual = JSON.parse(doPost()._s); } catch (err) { console.error('FAIL: doPost падает при ручном запуске:', err.message); process.exit(1); }
+assert(manual.ok === true && typeof manual.hint === 'string', 'ручной запуск без запроса: понятная подсказка вместо TypeError');
+
 console.log('\nВсе проверки пройдены.');

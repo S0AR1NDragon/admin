@@ -56,4 +56,9 @@ assert(r.ok === true && store.rows.length === 4, 'отправитель без 
 assert(store.rows[3][3] === 'v0', 'порядок из ключей JSON сохранён');
 
 assert(JSON.parse(doGet()._s).ok === true, 'doGet отвечает ok');
+// ручной запуск из редактора (без аргумента e) не должен падать
+let manual;
+try { manual = JSON.parse(doPost()._s); } catch (err) { console.error('FAIL: doPost падает при ручном запуске:', err.message); process.exit(1); }
+assert(manual.ok === true && typeof manual.hint === 'string', 'ручной запуск без запроса: понятная подсказка вместо TypeError');
+
 console.log('\nВсе проверки пройдены.');
