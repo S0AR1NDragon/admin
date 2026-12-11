@@ -695,12 +695,16 @@ if (-not $NoSend) {
             Write-Host ('Дослано ранее сохранённых записей: {0}' -f $flushed) -ForegroundColor Green
         }
 
+        $valuesList = @()
+        foreach ($key in $row.Keys) { $valuesList += [string]$row[$key] }
+
         $payload = [ordered]@{
             secret      = $Secret
             employee    = $employeeName
             hostname    = $deviceName
             collectedAt = (Get-Date).ToString('s')
             row         = $rowObject
+            values      = $valuesList
             details     = $details
         }
         $jsonPayload = $payload | ConvertTo-Json -Depth 8
