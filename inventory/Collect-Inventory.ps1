@@ -52,6 +52,34 @@ if ([string]::IsNullOrWhiteSpace($Endpoint)) { $Endpoint = $DefaultEndpoint }
 if ([string]::IsNullOrWhiteSpace($Secret))   { $Secret   = $DefaultSecret }
 
 $ErrorActionPreference = 'Continue'
+
+# --- режим «раздача»: сотруднику не показываем ничего лишнего ---
+# В локальном режиме (-NoSend) всё печатается в консоль как раньше.
+$script:Quiet = $true
+if ($NoSend) { $script:Quiet = $false }
+
+function Write-Info {
+    param(
+        [Parameter(Position = 0)][string]$Text = '',
+        [string]$ForegroundColor = 'Gray'
+    )
+    if ($script:Quiet) { return }
+    if ([string]::IsNullOrEmpty($Text)) { Write-Host ''; return }
+    Write-Host $Text -ForegroundColor $ForegroundColor
+}
+
+function Write-Log {
+    param([string]$Text)
+    try {
+        $dir = Join-Path $env:LOCALAPPDATA 'Inventory'
+        if (-not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        $line = '{0}  {1}' -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $Text
+        Add-Content -LiteralPath (Join-Path $dir 'inventory.log') -Value $line -Encoding UTF8
+    }
+    catch { }
+}
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
 # ============================ вспомогательные функции ============================
@@ -400,15 +428,66 @@ function Send-PendingQueue {
 
 function Read-EmployeeNameGui {
     param([string]$Default)
+
+    # Одно окно: поле с фамилией и кнопка «Завершить». Больше ничего.
     try {
-        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
-        $answer = [Microsoft.VisualBasic.Interaction]::InputBox(
-            'Введите вашу фамилию и имя (например: Иванов Иван):',
-            'Инвентаризация рабочего места',
-            $Default)
-        return [string]$answer
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+
+        $form = New-Object System.Windows.Forms.Form
+        $form.Text = 'Инвентаризация'
+        $form.ClientSize = New-Object System.Drawing.Size(430, 120)
+        $form.StartPosition = 'CenterScreen'
+        $form.FormBorderStyle = 'FixedDialog'
+        $form.MaximizeBox = $false
+        $form.MinimizeBox = $false
+        $form.TopMost = $true
+        $form.ShowInTaskbar = $true
+
+        $label = New-Object System.Windows.Forms.Label
+        $label.Text = 'Введите фамилию и имя:'
+        $label.AutoSize = $true
+        $label.Location = New-Object System.Drawing.Point(18, 20)
+        $form.Controls.Add($label)
+
+        $box = New-Object System.Windows.Forms.TextBox
+        $box.Location = New-Object System.Drawing.Point(18, 46)
+        $box.Size = New-Object System.Drawing.Size(394, 24)
+        $box.Text = $Default
+        $form.Controls.Add($box)
+
+        $btn = New-Object System.Windows.Forms.Button
+        $btn.Text = 'Завершить'
+        $btn.Size = New-Object System.Drawing.Size(130, 30)
+        $btn.Location = New-Object System.Drawing.Point(282, 78)
+        $btn.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $form.Controls.Add($btn)
+        $form.AcceptButton = $btn
+
+        $form.Add_Shown({
+            $box.Focus()
+            $box.SelectAll()
+        })
+
+        $result = $form.ShowDialog()
+        $answer = [string]$box.Text
+        $form.Dispose()
+
+        if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+        return $answer
     }
-    catch { return $null }
+    catch {
+        # если WinForms недоступны — запасной простой InputBox
+        try {
+            Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+            $answer = [Microsoft.VisualBasic.Interaction]::InputBox(
+                'Введите фамилию и имя:',
+                'Инвентаризация',
+                $Default)
+            return [string]$answer
+        }
+        catch { return $null }
+    }
 }
 
 function Read-EmployeeNameConsole {
@@ -420,14 +499,9 @@ function Read-EmployeeNameConsole {
 
 function Show-FinalMessage {
     param([string]$Text)
-    Write-Host ''
-    Write-Host $Text -ForegroundColor Cyan
-    if ($NoGui -or -not [Environment]::UserInteractive) { return }
-    try {
-        Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
-        [void][Microsoft.VisualBasic.Interaction]::MsgBox($Text, 'OKOnly', 'Инвентаризация')
-    }
-    catch { }
+    Write-Log $Text
+    Write-Info ''
+    Write-Info $Text -ForegroundColor Cyan
 }
 
 function Get-UserFullName {
@@ -461,8 +535,8 @@ function Clear-CellText {
 
 # ================================ сбор данных ================================
 
-Write-Host ''
-Write-Host 'Сбор сведений о компьютере...' -ForegroundColor Cyan
+Write-Info ''
+Write-Info 'Сбор сведений о компьютере...' -ForegroundColor Cyan
 
 $cs       = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
 $os       = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
@@ -620,16 +694,16 @@ $rowObject = [pscustomobject]$row
 
 # ================================ вывод ================================
 
-Write-Host ''
-Write-Host ('=' * 70) -ForegroundColor DarkGray
+Write-Info ''
+Write-Info ('=' * 70) -ForegroundColor DarkGray
 foreach ($key in $row.Keys) {
     $value = $row[$key]
     if ([string]::IsNullOrWhiteSpace($value)) { $value = '—' }
-    Write-Host ('{0,-24} {1}' -f ($key + ':'), $value)
+    Write-Info ('{0,-24} {1}' -f ($key + ':'), $value)
 }
-Write-Host ('=' * 70) -ForegroundColor DarkGray
-Write-Host ''
-Write-Host ('Источник серийного номера: BIOS = "{0}", плата = "{1}"' -f $biosSerial, $boardSerial) -ForegroundColor DarkGray
+Write-Info ('=' * 70) -ForegroundColor DarkGray
+Write-Info ''
+Write-Info ('Источник серийного номера: BIOS = "{0}", плата = "{1}"' -f $biosSerial, $boardSerial) -ForegroundColor DarkGray
 
 # --- файлы ---
 if (-not (Test-Path -LiteralPath $OutDir)) {
@@ -643,10 +717,10 @@ $jsonPath = Join-Path $OutDir ($baseName + '.json')
 try {
     $csvLine = $rowObject | ConvertTo-Csv -Delimiter ';' -NoTypeInformation
     $csvLine | Set-Content -LiteralPath $csvPath -Encoding UTF8
-    Write-Host ('CSV сохранён:  {0}' -f $csvPath) -ForegroundColor Green
+    Write-Info ('CSV сохранён:  {0}' -f $csvPath) -ForegroundColor Green
 }
 catch {
-    Write-Host ('Не удалось сохранить CSV: {0}' -f $_.Exception.Message) -ForegroundColor Red
+    Write-Info ('Не удалось сохранить CSV: {0}' -f $_.Exception.Message) -ForegroundColor Red
 }
 
 $details = [ordered]@{
@@ -675,10 +749,10 @@ $details = [ordered]@{
 }
 try {
     $details | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
-    Write-Host ('JSON сохранён: {0}' -f $jsonPath) -ForegroundColor Green
+    Write-Info ('JSON сохранён: {0}' -f $jsonPath) -ForegroundColor Green
 }
 catch {
-    Write-Host ('Не удалось сохранить JSON: {0}' -f $_.Exception.Message) -ForegroundColor Red
+    Write-Info ('Не удалось сохранить JSON: {0}' -f $_.Exception.Message) -ForegroundColor Red
 }
 
 # --- отправка данных ---
@@ -686,13 +760,13 @@ $sendStatus = 'skipped'
 if (-not $NoSend) {
     if ([string]::IsNullOrWhiteSpace($Endpoint)) {
         $sendStatus = 'no-endpoint'
-        Write-Host 'Адрес приёма не задан — данные сохранены только локально.' -ForegroundColor Yellow
+        Write-Info 'Адрес приёма не задан — данные сохранены только локально.' -ForegroundColor Yellow
     }
     else {
-        Write-Host 'Отправка данных...' -ForegroundColor Cyan
+        Write-Info 'Отправка данных...' -ForegroundColor Cyan
         $flushed = Send-PendingQueue -Uri $Endpoint
         if ($flushed -gt 0) {
-            Write-Host ('Дослано ранее сохранённых записей: {0}' -f $flushed) -ForegroundColor Green
+            Write-Info ('Дослано ранее сохранённых записей: {0}' -f $flushed) -ForegroundColor Green
         }
 
         $valuesList = @()
@@ -711,7 +785,7 @@ if (-not $NoSend) {
 
         if (Send-InventoryPayload -Uri $Endpoint -Json $jsonPayload) {
             $sendStatus = 'sent'
-            Write-Host 'Данные отправлены администратору.' -ForegroundColor Green
+            Write-Info 'Данные отправлены администратору.' -ForegroundColor Green
         }
         else {
             $sendStatus = 'queued'
@@ -721,14 +795,14 @@ if (-not $NoSend) {
                 try {
                     $utf8Bom = New-Object System.Text.UTF8Encoding($true)
                     [System.IO.File]::WriteAllText($pendingPath, $jsonPayload, $utf8Bom)
-                    Write-Host ('Отправить не удалось. Данные сохранены: {0}' -f $pendingPath) -ForegroundColor Yellow
+                    Write-Info ('Отправить не удалось. Данные сохранены: {0}' -f $pendingPath) -ForegroundColor Yellow
                 }
                 catch {
-                    Write-Host 'Отправить не удалось, локальная копия тоже не сохранилась.' -ForegroundColor Red
+                    Write-Info 'Отправить не удалось, локальная копия тоже не сохранилась.' -ForegroundColor Red
                 }
             }
             else {
-                Write-Host 'Отправить не удалось (нет сети?).' -ForegroundColor Red
+                Write-Info 'Отправить не удалось (нет сети?).' -ForegroundColor Red
             }
         }
     }
@@ -740,10 +814,10 @@ if (-not $NoClipboard -and ($Clipboard -or $NoSend)) {
         $values = @()
         foreach ($key in $row.Keys) { $values += [string]$row[$key] }
         ($values -join "`t") | Set-Clipboard
-        Write-Host 'Строка скопирована в буфер обмена (вставьте в таблицу: Ctrl+V).' -ForegroundColor Green
+        Write-Info 'Строка скопирована в буфер обмена (вставьте в таблицу: Ctrl+V).' -ForegroundColor Green
     }
     catch {
-        Write-Host 'Не удалось скопировать в буфер обмена (продолжаем).' -ForegroundColor Yellow
+        Write-Info 'Не удалось скопировать в буфер обмена (продолжаем).' -ForegroundColor Yellow
     }
 }
 
@@ -755,4 +829,4 @@ switch ($sendStatus) {
     default       { $finalText = 'Готово.' }
 }
 Show-FinalMessage $finalText
-Write-Host ''
+Write-Info ''
