@@ -377,10 +377,56 @@ function Get-PendingDir {
     return $dir
 }
 
+function Get-FormTarget {
+    param([string]$Link)
+    if ([string]::IsNullOrWhiteSpace($Link)) { return $null }
+    $entry = $null
+    if ($Link -match 'entry\.(\d+)') { $entry = $Matches[1] }
+    $formId = $null
+    if ($Link -match '/forms/d/e/([A-Za-z0-9_\-]+)') { $formId = $Matches[1] }
+    elseif ($Link -match '/forms/d/([A-Za-z0-9_\-]+)') { $formId = $Matches[1] }
+    if (-not $entry -or -not $formId) { return $null }
+    return [pscustomobject]@{
+        Entry  = $entry
+        Action = ('https://docs.google.com/forms/d/e/{0}/formResponse' -f $formId)
+    }
+}
+
+function Send-FormResponse {
+    param([string]$Link, [string]$Json)
+    $target = Get-FormTarget -Link $Link
+    if (-not $target) { return $false }
+    $body = 'entry.{0}={1}' -f $target.Entry, [System.Uri]::EscapeDataString($Json)
+    try {
+        $resp = Invoke-WebRequest -Uri $target.Action -Method Post -Body $body `
+                    -ContentType 'application/x-www-form-urlencoded' `
+                    -TimeoutSec 30 -UseBasicParsing -MaximumRedirection 5
+        $code = 0
+        try { $code = [int]$resp.StatusCode } catch { }
+        if ($code -ge 200 -and $code -lt 400) { return $true }
+    }
+    catch {
+        $webResp = $_.Exception.Response
+        if ($webResp) {
+            try {
+                $code = [int]$webResp.StatusCode
+                if ($code -ge 200 -and $code -lt 400) { return $true }
+            }
+            catch { }
+        }
+    }
+    return $false
+}
+
 function Send-InventoryPayload {
     param([string]$Uri, [string]$Json)
     if ([string]::IsNullOrWhiteSpace($Uri)) { return $false }
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+
+    # Google Форма (вариант без Apps Script): отправка как ответ формы
+    if ($Uri -match 'docs\.google\.com/forms') {
+        return (Send-FormResponse -Link $Uri -Json $Json)
+    }
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($Json)
 
     # основной путь: обычный POST, ждём ответ {"ok":true}
