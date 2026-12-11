@@ -6,3 +6,6 @@ dist/
 # Временные файлы сбора
 inventory_*.csv
 inventory_*.json
+
+# Готовые архивы для скачивания
+*.zip
