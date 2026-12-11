@@ -13,6 +13,12 @@
         берётся альтернативное поле;
       * если оба поля — заглушки (самосборный ПК на ASRock и подобное) — номер платы.
 
+    Режимы:
+      * раздача (Endpoint задан) — сотрудник видит одно окно с полем «фамилия и имя»
+        и кнопкой «Завершить»; дальше программа молчит, ход работы пишется в
+        %LOCALAPPDATA%\Inventory\inventory.log;
+      * локальный (-NoSend) — подробный вывод в консоль и буфер обмена.
+
     Результат:
       * строка в консоли (для проверки глазами);
       * CSV в папке скрипта (разделитель «;», UTF-8 с BOM — открывается в Excel);
@@ -429,55 +435,81 @@ function Send-PendingQueue {
 function Read-EmployeeNameGui {
     param([string]$Default)
 
-    # Одно окно: поле с фамилией и кнопка «Завершить». Больше ничего.
+    # Окно запускаем в отдельном STA-потоке: PowerShell-хост внутри exe
+    # не гарантирует STA, а WinForms без него падает.
+    $uiScript = @'
+param([string]$Default)
+try {
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+    Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = 'Инвентаризация'
+    $form.ClientSize = New-Object System.Drawing.Size(430, 120)
+    $form.StartPosition = 'CenterScreen'
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.TopMost = $true
+
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = 'Введите фамилию и имя:'
+    $label.AutoSize = $true
+    $label.Location = New-Object System.Drawing.Point(18, 20)
+    $form.Controls.Add($label)
+
+    $box = New-Object System.Windows.Forms.TextBox
+    $box.Location = New-Object System.Drawing.Point(18, 46)
+    $box.Size = New-Object System.Drawing.Size(394, 24)
+    $box.Text = $Default
+    $form.Controls.Add($box)
+
+    $btn = New-Object System.Windows.Forms.Button
+    $btn.Text = 'Завершить'
+    $btn.Size = New-Object System.Drawing.Size(130, 30)
+    $btn.Location = New-Object System.Drawing.Point(282, 78)
+    $btn.DialogResult = [System.Windows.Forms.DialogResult]::OK
+    $form.Controls.Add($btn)
+    $form.AcceptButton = $btn
+
+    $form.Add_Shown({
+        $box.Focus()
+        $box.SelectAll()
+    })
+
+    $result = $form.ShowDialog()
+    $answer = [string]$box.Text
+    $form.Dispose()
+
+    if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return '' }
+    return $answer
+}
+catch {
+    return $null
+}
+'@
+
     try {
-        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
-        Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $rs.ApartmentState = 'STA'
+        $rs.ThreadOptions = 'ReuseThread'
+        $rs.Open()
 
-        $form = New-Object System.Windows.Forms.Form
-        $form.Text = 'Инвентаризация'
-        $form.ClientSize = New-Object System.Drawing.Size(430, 120)
-        $form.StartPosition = 'CenterScreen'
-        $form.FormBorderStyle = 'FixedDialog'
-        $form.MaximizeBox = $false
-        $form.MinimizeBox = $false
-        $form.TopMost = $true
-        $form.ShowInTaskbar = $true
+        $ps = [System.Management.Automation.PowerShell]::Create()
+        $ps.Runspace = $rs
+        [void]$ps.AddScript($uiScript).AddArgument($Default)
+        $out = $ps.Invoke()
+        $ps.Dispose()
+        $rs.Close()
+        $rs.Dispose()
 
-        $label = New-Object System.Windows.Forms.Label
-        $label.Text = 'Введите фамилию и имя:'
-        $label.AutoSize = $true
-        $label.Location = New-Object System.Drawing.Point(18, 20)
-        $form.Controls.Add($label)
-
-        $box = New-Object System.Windows.Forms.TextBox
-        $box.Location = New-Object System.Drawing.Point(18, 46)
-        $box.Size = New-Object System.Drawing.Size(394, 24)
-        $box.Text = $Default
-        $form.Controls.Add($box)
-
-        $btn = New-Object System.Windows.Forms.Button
-        $btn.Text = 'Завершить'
-        $btn.Size = New-Object System.Drawing.Size(130, 30)
-        $btn.Location = New-Object System.Drawing.Point(282, 78)
-        $btn.DialogResult = [System.Windows.Forms.DialogResult]::OK
-        $form.Controls.Add($btn)
-        $form.AcceptButton = $btn
-
-        $form.Add_Shown({
-            $box.Focus()
-            $box.SelectAll()
-        })
-
-        $result = $form.ShowDialog()
-        $answer = [string]$box.Text
-        $form.Dispose()
-
-        if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+        if ($null -eq $out -or $out.Count -eq 0) { return $null }
+        $answer = [string]$out[0]
+        if ($out.Count -gt 1) { $answer = [string]$out[$out.Count - 1] }
         return $answer
     }
     catch {
-        # если WinForms недоступны — запасной простой InputBox
+        # если окно не удалось — пробуем простой InputBox
         try {
             Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
             $answer = [Microsoft.VisualBasic.Interaction]::InputBox(
