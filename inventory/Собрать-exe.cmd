@@ -14,6 +14,7 @@ echo.
 set "ENDPOINT="
 set /p "ENDPOINT=Endpoint URL: "
 if "%ENDPOINT%"=="" goto :noendpoint
+echo %ENDPOINT% | findstr /i "docs.google.com/spreadsheets" >nul && goto :wronglink
 
 set "SECRET="
 set /p "SECRET=Secret (SECRET from Code.gs): "
@@ -40,3 +41,12 @@ echo Endpoint is required. Run the Apps Script setup first (see apps-script\READ
 popd
 pause
 exit /b 2
+
+:wronglink
+echo.
+echo That is the Google Sheets link, not the web app URL.
+echo Open the spreadsheet - Extensions - Apps Script - Deploy - Manage deployments,
+echo and copy the "Web app URL": https://script.google.com/macros/s/.../exec
+popd
+pause
+exit /b 3
